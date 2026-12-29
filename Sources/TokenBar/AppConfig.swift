@@ -6,6 +6,7 @@ struct AppConfig: Sendable {
     var roots: DataRoots
     var cacheURL: URL
     var legacyURL: URL?
+    var quotaURL: URL
     var isSandbox: Bool
     var fixedNow: Date?
 
@@ -15,7 +16,7 @@ struct AppConfig: Sendable {
             let root = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
             let cache = manager.temporaryDirectory.appendingPathComponent("tokenbar-verified-sandbox-\(UUID().uuidString)")
             let now = environment["TOKENBAR_NOW"].flatMap { try? Date.ISO8601FormatStyle().parse($0) }
-            return AppConfig(roots: .sandbox(root), cacheURL: cache, isSandbox: true, fixedNow: now)
+            return AppConfig(roots: .sandbox(root), cacheURL: cache, quotaURL: root.appendingPathComponent("quota"), isSandbox: true, fixedNow: now)
         }
         #if DEBUG
         // 开发构建绝不碰真实日志。
@@ -26,6 +27,7 @@ struct AppConfig: Sendable {
         return AppConfig(roots: .standard(home: manager.homeDirectoryForCurrentUser, environment: environment),
                          cacheURL: support.appendingPathComponent("TokenBar Verified/Batches"),
                          legacyURL: support.appendingPathComponent("TokenBar/cache.json"),
+                         quotaURL: support.appendingPathComponent("TokenBar Verified/Quota"),
                          isSandbox: false, fixedNow: nil)
         #endif
     }

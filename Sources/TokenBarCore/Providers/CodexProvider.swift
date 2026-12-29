@@ -3,7 +3,7 @@ import Foundation
 public struct CodexProvider: LineLogProvider {
     public let id = ProviderID.codex
     public let displayName = "Codex"
-    public let parserVersion = 2
+    public let parserVersion = 3
     public let readsCompressedFiles = true
     public init() {}
 
@@ -25,6 +25,7 @@ private struct CodexLine: Decodable {
         var forked_from_id: String?
         var model: String?
         var info: Info?
+        var rate_limits: CodexLimits?
         var parent_thread_id: String?
         var response_id: String?
         var usage: Usage?
@@ -33,7 +34,7 @@ private struct CodexLine: Decodable {
         var guardian: Guardian?
         struct Guardian: Decodable { var model: String? }
 
-        enum CodingKeys: String, CodingKey { case type, id, session_id, forked_from_id, model, info
+        enum CodingKeys: String, CodingKey { case type, id, session_id, forked_from_id, model, info, rate_limits
             case parent_thread_id, response_id, usage, token_usage, guardian, thread_token_usage
         }
 
@@ -45,6 +46,7 @@ private struct CodexLine: Decodable {
             forked_from_id = c.lenient(String.self, .forked_from_id)
             model = c.lenient(String.self, .model)
             info = c.lenient(Info.self, .info)
+            rate_limits = c.lenient(CodexLimits.self, .rate_limits)
             parent_thread_id = c.lenient(String.self, .parent_thread_id)
             response_id = c.lenient(String.self, .response_id)
             usage = c.lenient(Usage.self, .usage)
@@ -121,6 +123,15 @@ struct CodexLineParser: LineParser {
                 return response(entry, kind: entry.payload?.guardian == nil ? .completed : .guardian)
             }
             guard entry.payload?.type == "token_count" else { return .ignored }
+            // info 为空或累计用量不变时，额度本身仍可能变化。
+            if let stamp = entry.timestamp.flatMap(ParsingSupport.date),
+               let update = entry.payload?.rate_limits?.report(at: stamp) {
+                var current = state.quotas ?? []
+                if let i = current.firstIndex(where: { $0.id == update.id }) {
+                    if current[i].observed <= stamp { current[i] = update }
+                } else { current.append(update) }
+                state.quotas = current
+            }
             return usageRecord(entry)
         default:
             return .ignored

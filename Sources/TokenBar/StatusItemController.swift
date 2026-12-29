@@ -49,6 +49,13 @@ final class StatusItemController: NSObject {
                 + " · 输出 \(TokenFormatter.compact(share.tokens.output))"
         }
         if today.byModel.isEmpty { lines.append("今天还没有用量") }
+        let now = model.now
+        for item in model.quotas.prefix(model.refreshInterval > 0 ? 4 : 0) {
+            let name = model.providerNames[item.provider] ?? item.provider.rawValue
+            let group = item.bucket == item.provider.rawValue ? "" : " " + item.bucket
+            let values = item.windows.prefix(3).map { $0.title + " " + $0.short(at:now) }
+            lines.append(name + group + (item.stale(at:now) ? "（旧快照）" : "") + " · " + values.joined(separator:" · "))
+        }
         return lines.joined(separator: "\n")
     }
 

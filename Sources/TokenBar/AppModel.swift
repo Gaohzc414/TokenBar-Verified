@@ -18,6 +18,8 @@ final class AppModel {
         didSet { defaults.set(showCost, forKey: "showCost") }
     }
 
+    private(set) var quotas: [QuotaReport] = []
+    var showQuotas = false
     private(set) var summary = Summary()
     private(set) var todaySummary = Summary()
     private(set) var trend: [DayUsage] = []
@@ -43,7 +45,7 @@ final class AppModel {
         self.config = config
         // 缓存可能有十几 MB，编码时每分钟重写一次太浪费。
         store = UsageStore(providers: Providers.all, roots: config.roots, cacheURL: config.cacheURL,
-                           saveInterval: .seconds(300), legacyURL: config.legacyURL, readOnly: config.isSandbox)
+                           saveInterval: .seconds(300), legacyURL: config.legacyURL, readOnly: config.isSandbox, quotaURL: config.quotaURL)
         // 模拟运行不改动真实的偏好设置。
         defaults = config.isSandbox ? UserDefaults(suiteName: "local.tokenbar.verified.sim.\(UUID().uuidString)")! : .standard
         if !config.isSandbox, let old = UserDefaults(suiteName: "local.tokenbar.app") {
@@ -95,6 +97,7 @@ final class AppModel {
             let result = await store.refresh()
             records = result.records
             stats = result.stats
+            quotas = QuotaReport.latest(result.quotas, at: now)
             lastUpdated = Date()
             recompute()
         } while refreshAgain

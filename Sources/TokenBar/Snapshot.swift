@@ -11,6 +11,12 @@ enum Snapshot {
         print("菜单栏：\(StatusItemController.title(for: model))")
         print(StatusItemController.tooltip(for: model))
 
+        model.showQuotas = true
+        for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            let file = directory.appendingPathComponent("quota-\(name).png")
+            try render(model:model,appearance:appearance).write(to:file,options:.withoutOverwriting)
+        }
+        model.showQuotas = false
         for period in [Period.today, .all] {
             model.period = period
             for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {

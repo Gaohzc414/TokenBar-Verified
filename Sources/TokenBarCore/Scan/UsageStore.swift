@@ -17,6 +17,7 @@ public struct ScanResult: Sendable {
     /// 已去重。
     public var records: [UsageRecord]
     public var stats: ScanStats
+    public var quotas: [QuotaReport]
 }
 
 /// 扫描、缓存与去重的唯一入口。actor 保证同一时间只有一次扫描。
@@ -26,6 +27,7 @@ public actor UsageStore {
     private let cacheURL: URL
     private let saveInterval: Duration
     private let legacyURL: URL?
+    private let quotaURL: URL?
     private let readOnly: Bool
     private var dirty = Set<String>()
     private var persisted: [String: FileEntry] = [:]
@@ -35,12 +37,13 @@ public actor UsageStore {
 
     /// saveInterval：两次写缓存的最短间隔。没写盘的部分下次启动时会从日志重新解析。
     public init(providers: [any UsageProvider], roots: DataRoots, cacheURL: URL, saveInterval: Duration = .zero,
-                legacyURL: URL? = nil, readOnly: Bool = false) {
+                legacyURL: URL? = nil, readOnly: Bool = false, quotaURL: URL? = nil) {
         self.providers = providers
         self.roots = roots
         self.cacheURL = cacheURL
         self.saveInterval = saveInterval
         self.legacyURL = legacyURL
+        self.quotaURL = quotaURL
         self.readOnly = readOnly
     }
 
@@ -105,6 +108,8 @@ public actor UsageStore {
         let all = cache.files.keys.sorted().lazy.flatMap { cache.files[$0]!.records }
         let records = Deduplicator.deduplicate(all, parents: parents, threads: threads)
         stats.undated = records.filter { $0.undated == true }.count
-        return ScanResult(records: records, stats: stats)
+        let reports = cache.files.keys.sorted().flatMap { cache.files[$0]?.state.quotas ?? [] }
+            + (quotaURL.map(QuotaFeed.load) ?? [])
+        return ScanResult(records: records, stats: stats, quotas: reports)
     }
 }

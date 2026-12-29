@@ -1,4 +1,4 @@
-# TokenBar Verified 1.1.1
+# TokenBar Verified 1.2.0
 
 在 Mac 菜单栏查看 **Codex、Claude Code 和 Antigravity** 的今日 Token 用量。点击图标可按工具或模型查看明细、近 7 天趋势和美元参考费用。应用离线读取本机日志，无需 API 密钥，不上传对话或用量。
 
@@ -21,6 +21,26 @@ bash build.sh
 3. 在面板底部选择自动刷新间隔，或点击“刷新”。默认每分钟刷新一次。需要登录时自动运行，可在应用安装到固定路径后勾选“开机自启”。
 
 构建脚本不会自动安装或启动应用。每次构建使用新目录并保留中间文件和测试产物。同步目录有时会给应用附加 Finder 元数据，检查签名时可使用第二个路径下的原始签名包。
+
+## 订阅额度
+
+切换到「订阅额度」，查看服务返回的套餐、剩余和已用百分比、重置时间。菜单栏仍显示今日用量，自动刷新开启时悬停可预览额度。百分比按服务实际返回的账号或额度组展示，不按模型用量推算。不同工具中的同名模型可能属于完全不同的套餐。
+
+- **Codex** 自动从本机 `token_count.rate_limits` 读取最近快照，包括不带用量明细的事件。按实际窗口时长显示，例如 5 小时和 7 天。多个账号在同一目录使用时，显示最近上报的额度组，不保证对应当前登录账号。
+- **Claude Code** 和 **Antigravity CLI** 支持各自的官方状态栏接口。展开「如何接入」，将显示的配置合并到对应的 CLI 设置中。已有自定义状态栏时不要替换它，可在原脚本中将同一份标准输入另传给下方命令。应用不会自动改写第三方设置。Antigravity 支持 `stack_with_default` 保留默认栏。
+- 仅收到额度时才记录。使用相应的 CLI 后等待其上报。Claude 可能没有套餐名。Antigravity 按额度组显示，只有绝对余额时不推算百分比。桌面端单独使用不一定会触发 CLI 更新。
+- 观察时间是本机收到的时间。超过 15 分钟标为旧快照，到达重置时间后停止显示旧百分比，不假设已经恢复到 100%。超过 8 天的快照不展示。刷新只读取本机数据。
+- CLI 适配器只保存额度、套餐标签、时间与额度组名，路径为 `~/Library/Application Support/TokenBar Verified/Quota/`。相同快照在五分钟内合并。不会保存 CLI 传入的邮箱、会话标识或目录。Codex 快照随原有增量缓存保存。
+
+以下命令中，第一条只读核验额度，后两条由 CLI 通过标准输入传递 JSON，通常无需手动执行。
+
+```bash
+"/Applications/TokenBar Verified.app/Contents/MacOS/TokenBar" --quota
+"/Applications/TokenBar Verified.app/Contents/MacOS/TokenBar" --capture-quota claude-code
+"/Applications/TokenBar Verified.app/Contents/MacOS/TokenBar" --capture-quota antigravity
+```
+
+接口说明见 [Codex 共享用量](https://help.openai.com/en/articles/20001516-managing-usage-with-gpt-6-astra-in-chatgpt-and-codex)、[Claude Code 状态栏](https://code.claude.com/docs/en/statusline) 和 [Antigravity 状态栏](https://antigravity.google/docs/cli/statusline/)。
 
 ## 如何读懂用量
 

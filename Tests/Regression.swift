@@ -13,6 +13,7 @@ struct Regression {
         func store() -> UsageStore {
             UsageStore(providers: Providers.all, roots: root, cacheURL: batches)
         }
+        try await testQuota(folder)
         let scanner = store()
         let day = "2026-12-28T01:00:"
         func event(_ type: String, _ body: String, _ second: String = "00") -> String {
@@ -122,4 +123,55 @@ private func testPricing() throws {
           s.byModel.reduce(0.0, { $0 + $1.cost }) == s.cost,
           TokenFormatter.cost(2155.464).hasSuffix(".46") else { throw CocoaError(.fileReadCorruptFile) }
     print("PASS pricing, tier boundaries, dated rates, free reviews, trial proxy, unknown price, two decimals")
+}
+
+private func testQuota(_ root: URL) async throws {
+    let now = ISO8601DateFormatter().date(from:"2026-12-28T10:00:00Z")!
+    let test = root.appendingPathComponent("quota-fixture")
+    let dir = test.appendingPathComponent("codex/sessions")
+    try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+    let feed = test.appendingPathComponent("quota")
+    let cache = test.appendingPathComponent("cache")
+    func store() -> UsageStore {
+        UsageStore(providers:Providers.all,roots:.sandbox(test),cacheURL:cache,quotaURL:feed)
+    }
+    func check(_ condition: Bool, line: Int = #line) throws {
+        if !condition { print("Quota regression failed",line); throw CocoaError(.fileReadCorruptFile) }
+    }
+    let claude = Data(#"{"session_id":"PRIVATE_INPUT","rate_limits":{"five_hour":{"used_percentage":23.5,"resets_at":1798558166},"seven_day":{"used_percentage":100}}}"#.utf8)
+    let ag = Data(#"{"email":"PRIVATE_INPUT","plan_tier":"Google AI Pro","quota":{"gemini-weekly":{"remaining_fraction":0.75,"reset_in_seconds":60},"credits":{"remaining_amount":17},"other":{"disabled":true}}}"#.utf8)
+    guard let a=QuotaFeed.decode(claude,provider:.claudeCode,at:now),
+          let b=QuotaFeed.decode(ag,provider:.antigravity,at:now) else { throw CocoaError(.fileReadCorruptFile) }
+    try check(a.windows.map(\.remaining) == [76.5,0])
+    try check(b.windows[1].remaining == 75 && b.windows[1].expired(at:now.addingTimeInterval(60)))
+    try check(b.windows[0].amount == 17 && b.windows[0].remaining == nil && b.windows[2].disabled)
+    try check(b.stale(at:now.addingTimeInterval(901)))
+    try check(QuotaFeed.decode(Data(#"{"context_window":{"remaining_percentage":90}}"#.utf8),provider:.claudeCode,at:now)==nil)
+    try check(QuotaFeed.decode(Data(#"{"quota":{"invalid":{"remaining_fraction":240}}}"#.utf8),provider:.antigravity,at:now)==nil)
+    for entry in [a,b,a] { try QuotaFeed.save(entry,to:feed) }
+    let files = try FileManager.default.contentsOfDirectory(at:feed,includingPropertiesForKeys:nil)
+    try check(files.count==2)
+    for f in files {
+        let bytes=try Data(contentsOf:f)
+        try check(!String(decoding:bytes,as:UTF8.self).contains("PRIVATE_INPUT"))
+    }
+    let path=dir.appendingPathComponent("example.jsonl")
+    func event(_ second:Int,_ used:Int) -> Data {
+        Data((#"{"timestamp":"2026-12-28T10:00:0\#(second)Z","type":"event_msg","payload":{"type":"token_count","info":null,"rate_limits":{"plan_type":"plus","limit_id":"codex","primary":{"used_percent":\#(used),"window_minutes":300,"resets_at":1798558166},"secondary":{"used_percent":38,"window_minutes":10080}}}}"# + "\n").utf8)
+    }
+    try event(0,20).write(to:path,options:.withoutOverwriting)
+    let s=store()
+    let first=await s.refresh()
+    try check(first.records.isEmpty && first.quotas.count==3)
+    let h=try FileHandle(forWritingTo:path)
+    try h.seekToEnd()
+    try h.write(contentsOf:event(2,55)+event(1,44))
+    try h.close()
+    let second=await s.refresh()
+    let replay=await store().refresh()
+    let list=QuotaReport.latest(replay.quotas,at:now.addingTimeInterval(10))
+    try check(second.stats.resumedFiles==1 && replay.stats.parsedFiles==0 && replay.records.isEmpty)
+    try check(list.count==3 && list[0].plan=="Plus" && list[0].windows.map(\.remaining)==[45,62])
+    try check(list[0].windows.map(\.title)==["5 小时","7 天"])
+    print("PASS quota privacy, expiry, invalid input, partial data, deduplication, append, replay")
 }

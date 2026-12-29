@@ -59,6 +59,7 @@ public struct ParserState: Codable, Hashable, Sendable {
     public var parentSessionID: String?
     public var model: String?
     public var previousTotals: [Int]?
+    public var quotas: [QuotaReport]?
     public var parentThreadID: String?
     public var unknownTotals: Int?
     public var ambiguousGaps: Int?
