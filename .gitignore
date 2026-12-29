@@ -1,0 +1,30 @@
+# 本地构建、签名产物与编辑器数据
+.DS_Store
+.build/
+.swiftpm/
+build-*/
+dist/
+DerivedData/
+*.app/
+*.dSYM/
+*.o
+*.swiftmodule
+*.xcuserstate
+xcuserdata/
+__pycache__/
+*.pyc
+
+# 本机真实数据与身份信息
+.env
+.env.*
+*.batch
+*.sqlite*
+*.db
+*.db-shm
+*.db-wal
+*.jsonl
+*.jsonl.zst
+cache.json
+*.log
+*.key
+*.p12

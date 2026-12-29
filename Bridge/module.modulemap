@@ -1,0 +1,1 @@
+module libzstd [system] { header "bridge.h" export * }
