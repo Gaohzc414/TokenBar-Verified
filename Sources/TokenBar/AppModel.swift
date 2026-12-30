@@ -19,7 +19,9 @@ final class AppModel {
     }
 
     private(set) var quotas: [QuotaReport] = []
-    var showQuotas = false
+    var showQuotas = false {
+        didSet { if showQuotas { requestQuota(.panel) } }
+    }
     private(set) var summary = Summary()
     private(set) var todaySummary = Summary()
     private(set) var trend: [DayUsage] = []
@@ -53,6 +55,8 @@ final class AppModel {
             for key in ["period", "refreshInterval", "showCost"] { inherited[key] = old.object(forKey: key) }
             defaults.register(defaults: inherited)
         }
+        onlineQuota = !config.isSandbox && (defaults.object(forKey: "antigravityOnlineQuota") as? Bool
+            ?? Self.hasTokenBarAdapter())
         period = defaults.string(forKey: "period").flatMap(Period.init) ?? .today
         refreshInterval = defaults.object(forKey: "refreshInterval") as? Int ?? 60
         showCost = defaults.object(forKey: "showCost") as? Bool ?? true
@@ -67,11 +71,82 @@ final class AppModel {
         }
     }
 
+    var onlineQuota: Bool {
+        didSet {
+            defaults.set(onlineQuota, forKey: "antigravityOnlineQuota")
+            quotaMessage = nil
+            scheduleQuotaTimer()
+            if onlineQuota { requestQuota(.manual) }
+        }
+    }
+    private(set) var quotaMessage: String?
+    private(set) var quotaGate = QuotaQueryGate()
+    @ObservationIgnored private var quotaTimer: Timer?
+    @ObservationIgnored private var lastQuery: QuotaReport?
+
+    private static func hasTokenBarAdapter() -> Bool {
+        let file = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".gemini/antigravity-cli/settings.json")
+        guard let data = try? Data(contentsOf: file),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let status = json["statusLine"] as? [String: Any],
+              let command = status["command"] as? String else { return false }
+        return command.contains("/TokenBar Verified.app/Contents/MacOS/TokenBar")
+            && command.contains("--capture-quota antigravity")
+    }
+
+    private func scheduleQuotaTimer() {
+        quotaTimer?.invalidate()
+        quotaTimer = nil
+        guard onlineQuota, !config.isSandbox else { return }
+        let timer = Timer(timeInterval: 300, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.requestQuota(.periodic) }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        quotaTimer = timer
+    }
+
+    func requestQuota(_ trigger: QuotaQueryGate.Trigger) {
+        guard quotaGate.begin(trigger, now: now, enabled: onlineQuota && !config.isSandbox) else { return }
+        quotaMessage = nil
+        Task {
+            defer { quotaGate.finish() }
+            let directory = config.quotaURL
+            do {
+                let report = try await Task.detached(priority: .utility) {
+                    guard let path = AntigravityUsage.executable() else { throw AntigravityUsage.Failure.missing }
+                    return try AntigravityUsage.query(executable: path)
+                }.value
+                guard onlineQuota else { return }
+                lastQuery = report
+                quotas = QuotaReport.latest(quotas + [report], at: now)
+                onChange?()
+                do {
+                    try await Task.detached(priority: .utility) {
+                        try QuotaFeed.save(report, to: directory)
+                    }.value
+                } catch {
+                    quotaMessage = "已更新，未能保存到本机"
+                }
+            } catch {
+                guard onlineQuota else { return }
+                switch error {
+                case AntigravityUsage.Failure.missing: quotaMessage = "未找到 agy，请安装 Antigravity CLI"
+                case AntigravityUsage.Failure.timeout: quotaMessage = "查询超时，仍显示本地记录"
+                case AntigravityUsage.Failure.invalid: quotaMessage = "未收到有效额度，仍显示本地记录"
+                default: quotaMessage = "查询失败，请检查网络和 agy 登录状态"
+                }
+            }
+        }
+    }
+
     var canLaunchAtLogin: Bool { launchAgent != nil }
     var now: Date { config.fixedNow ?? Date() }
     var hasSources: Bool { stats.filesByProvider.values.contains { $0 > 0 } || !records.isEmpty }
 
     func start() {
+        scheduleQuotaTimer()
+        requestQuota(.periodic)
         scheduleTimer()
         for name in [Notification.Name.NSCalendarDayChanged, .NSSystemTimeZoneDidChange] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -80,7 +155,10 @@ final class AppModel {
         }
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in await self?.refresh() }
+                Task { @MainActor in
+                    self?.requestQuota(.panel)
+                    await self?.refresh()
+                }
             }
         Task { await refresh() }
     }
@@ -97,7 +175,7 @@ final class AppModel {
             let result = await store.refresh()
             records = result.records
             stats = result.stats
-            quotas = QuotaReport.latest(result.quotas, at: now)
+            quotas = QuotaReport.latest(result.quotas + (lastQuery.map { [$0] } ?? []), at: now)
             lastUpdated = Date()
             recompute()
         } while refreshAgain

@@ -2,12 +2,30 @@ import SwiftUI
 import TokenBarCore
 
 struct QuotaView: View {
-    let model: AppModel
+    @Bindable var model: AppModel
     private let order: [ProviderID] = [.codex, .claudeCode, .antigravity]
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { _ in
             let now = model.now
+            VStack(alignment: .leading, spacing: 5) {
+                Toggle("Antigravity 联网查询", isOn: $model.onlineQuota)
+                    .toggleStyle(.switch).controlSize(.small)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .help("通过本机 agy usage --json 查询额度，无需打开终端。")
+                if model.quotaGate.running && model.onlineQuota {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.mini)
+                        Text("正在查询 Antigravity 额度…")
+                    }.font(.caption).foregroundStyle(.secondary)
+                } else if let message = model.quotaMessage {
+                    Text(message).font(.caption).foregroundStyle(.orange)
+                } else {
+                    Text(model.onlineQuota ? "每 5 分钟查询一次，打开面板时按需更新。" : "仅显示本机记录，开启后每 5 分钟查询一次。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(order, id: \.self) { provider in
@@ -24,13 +42,13 @@ struct QuotaView: View {
                             }
                         }
                     }
-                    Text("显示最近一次本机记录。共享额度按组展示，刷新只重读本地数据。")
+                    Text("各卡片标注额度获取时间。Codex 和 Claude Code 仅从本机读取。")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                 }
                 .padding(.trailing, 5)
                 .frame(maxWidth:.infinity, alignment:.leading)
             }
-            .frame(height: model.quotas.count > 2 ? 558 : (model.quotas.count > 1 ? 458 : 390))
+            .frame(height: model.quotas.count > 2 ? 496 : (model.quotas.count > 1 ? 414 : 360))
         }
     }
 }
@@ -122,7 +140,7 @@ private struct MissingQuota: View {
             if provider == .codex {
                 Text("使用 Codex 后，等待日志返回额度信息。").font(.caption).foregroundStyle(.secondary)
             } else {
-                DisclosureGroup("如何接入",isExpanded:$expanded) {
+                DisclosureGroup(provider == .antigravity ? "可选接入 CLI 状态栏" : "如何接入",isExpanded:$expanded) {
                     VStack(alignment:.leading,spacing:7) {
                         Text("将下列 statusLine 配置合并到 " +
                              (provider == .claudeCode ? "~/.claude/settings.json" : "~/.gemini/antigravity-cli/settings.json") +

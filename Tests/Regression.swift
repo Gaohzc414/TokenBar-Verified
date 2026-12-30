@@ -138,6 +138,51 @@ private func testQuota(_ root: URL) async throws {
     func check(_ condition: Bool, line: Int = #line) throws {
         if !condition { print("Quota regression failed",line); throw CocoaError(.fileReadCorruptFile) }
     }
+    let sample = #"{"status":"SUCCESS","response":"PRIVATE_INPUT","num_turns":0,"command":{"name":"usage","data":{"groups":[{"name":"PRIVATE_INPUT","buckets":[{"id":"gemini-weekly","remaining_fraction":0.625,"reset_time":"2026-12-28T10:01:00Z"},{"id":"gemini-5h","remaining_fraction":0}]},{"buckets":[{"id":"3p-5h","remaining_fraction":1},{"id":"3p-weekly","remaining_amount":42}]}]}}}"#
+    func decode(_ value: String) -> QuotaReport? { QuotaFeed.decodeUsage(Data(value.utf8), at: now) }
+    guard let usage = decode(sample) else { throw CocoaError(.fileReadCorruptFile) }
+    try check(usage.windows.map(\.remaining) == [100,nil,0,62.5])
+    try check(usage.windows[1].amount == 42 && usage.windows[3].expired(at: now.addingTimeInterval(61)))
+    try check(usage.windows[2].title == "gemini · 5 小时" && usage.windows[3].title == "gemini · 7 天")
+    for (key, bad) in [("SUCCESS","FAILED"), ("usage","other"), ("0.625","1.2"),
+                       ("gemini-weekly","gemini-5h"), ("gemini-5h","bad@example.org"),
+                       (#""num_turns":0"#, #""num_turns":1"#)] {
+        try check(decode(sample.replacingOccurrences(of: key, with: bad)) == nil)
+    }
+    var gate = QuotaQueryGate()
+    try check(!gate.begin(.manual, now: now, enabled: false))
+    try check(gate.begin(.periodic, now: now, enabled: true))
+    try check(!gate.begin(.manual, now: now, enabled: true))
+    gate.finish()
+    try check(!gate.begin(.panel, now: now.addingTimeInterval(59), enabled: true))
+    try check(gate.begin(.panel, now: now.addingTimeInterval(60), enabled: true))
+    gate.finish()
+    try check(gate.begin(.manual, now: now.addingTimeInterval(61), enabled: true))
+    gate.finish()
+    try check(gate.begin(.periodic, now: now.addingTimeInterval(361), enabled: true))
+
+    func fakeCLI(_ body: String) throws -> URL {
+        let script = test.appendingPathComponent(UUID().uuidString)
+        let header = "#!/bin/sh\n[ \"$#\" = 2 ] && [ \"$1\" = usage ] && [ \"$2\" = --json ] || exit 8\n"
+        try Data((header + body + "\n").utf8).write(to: script, options: .withoutOverwriting)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        return script
+    }
+    let live = try AntigravityUsage.query(executable: fakeCLI("echo '\(sample)'"))
+    try check(live.windows == usage.windows)
+    let saved = test.appendingPathComponent("active")
+    try QuotaFeed.save(live, to: saved)
+    let privateBytes = try JSONEncoder().encode(live)
+    try check(!String(decoding: privateBytes, as: UTF8.self).contains("PRIVATE_INPUT"))
+    for (command, expected) in [("exit 1", AntigravityUsage.Failure.failed),
+                                ("echo '{}'", .invalid), ("exec /bin/sleep 2", .timeout)] {
+        do {
+            _ = try AntigravityUsage.query(executable: fakeCLI(command), timeout: 0.5)
+            try check(false)
+        } catch let error as AntigravityUsage.Failure { try check(error == expected) }
+        try check(QuotaFeed.load(saved) == [live])
+    }
+    print("PASS agy usage, groups, privacy, triggers, CLI arguments, invalid data, timeout and fallback")
     let claude = Data(#"{"session_id":"PRIVATE_INPUT","rate_limits":{"five_hour":{"used_percentage":23.5,"resets_at":1798558166},"seven_day":{"used_percentage":100}}}"#.utf8)
     let ag = Data(#"{"email":"PRIVATE_INPUT","plan_tier":"Google AI Pro","quota":{"gemini-weekly":{"remaining_fraction":0.75,"reset_in_seconds":60},"credits":{"remaining_amount":17},"other":{"disabled":true}}}"#.utf8)
     guard let a=QuotaFeed.decode(claude,provider:.claudeCode,at:now),

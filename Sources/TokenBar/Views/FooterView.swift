@@ -8,13 +8,14 @@ struct FooterView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Button {
+                    if model.showQuotas { model.requestQuota(.manual) }
                     Task { await model.refresh() }
                 } label: {
                     Label("刷新", systemImage: "arrow.clockwise")
                 }
-                .disabled(model.isRefreshing)
+                .disabled(model.isRefreshing || (model.showQuotas && model.quotaGate.running))
 
-                Picker("自动刷新", selection: $model.refreshInterval) {
+                Picker(model.showQuotas ? "本地刷新" : "自动刷新", selection: $model.refreshInterval) {
                     ForEach(AppModel.intervals, id: \.seconds) { Text($0.title).tag($0.seconds) }
                 }
                 .fixedSize()

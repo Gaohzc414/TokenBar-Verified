@@ -132,6 +132,7 @@ public enum QuotaFeed {
         let quota: [String: Bucket]?
         let plan_tier: String?
         struct Bucket: Decodable {
+            let id: String?
             let remaining_fraction: Double?
             let remaining_amount: Double?
             let reset_time: String?
@@ -152,6 +153,47 @@ public enum QuotaFeed {
         }
     }
 
+    private struct UsageResponse: Decodable {
+        let status: String
+        let num_turns: Int?
+        let command: Command
+        struct Command: Decodable {
+            let name: String
+            let data: Payload
+        }
+        struct Payload: Decodable {
+            let groups: [Group]
+            let plan_tier: String?
+        }
+        struct Group: Decodable { let buckets: [Google.Bucket] }
+    }
+
+    /// Only structured quota buckets are retained. Ignore response text and account metadata.
+    public static func decodeUsage(_ data: Data, at now: Date) -> QuotaReport? {
+        guard data.count <= 1024 * 1024,
+              let result = try? JSONDecoder().decode(UsageResponse.self, from: data),
+              result.status == "SUCCESS", result.command.name == "usage",
+              (result.num_turns ?? 0) == 0 else { return nil }
+        let payload = result.command.data
+        var values = [String: QuotaWindow]()
+        for group in payload.groups {
+            for bucket in group.buckets {
+                guard let id = QuotaReport.label(bucket.id), values[id] == nil, values.count < 64,
+                      let window = bucket.value(bucketTitle(id), now: now) else { return nil }
+                values[id] = window
+            }
+        }
+        guard !values.isEmpty else { return nil }
+        return QuotaReport(provider: .antigravity, bucket: "antigravity",
+                           plan: QuotaReport.planLabel(payload.plan_tier), observed: now,
+                           windows: values.keys.sorted().compactMap { values[$0] })
+    }
+
+    private static func bucketTitle(_ label: String) -> String {
+        label.replacingOccurrences(of: "-weekly", with: " · 7 天")
+            .replacingOccurrences(of: "-5h", with: " · 5 小时")
+    }
+
     public static func decode(_ data: Data, provider: ProviderID, at now: Date) -> QuotaReport? {
         guard data.count <= 1024*1024 else { return nil }
         let decoder = JSONDecoder()
@@ -164,8 +206,7 @@ public enum QuotaFeed {
         if provider == .antigravity, let obj = try? decoder.decode(Google.self, from:data), let quota = obj.quota {
             let windows = quota.keys.sorted().prefix(64).compactMap { key -> QuotaWindow? in
                 guard let label = QuotaReport.label(key) else { return nil }
-                let title = label.replacingOccurrences(of: "-weekly",with: " · 7 天")
-                    .replacingOccurrences(of: "-5h",with: " · 5 小时")
+                let title = bucketTitle(label)
                 return quota[key]?.value(title, now:now)
             }
             guard !windows.isEmpty else { return nil }

@@ -67,6 +67,7 @@ final class StatusItemController: NSObject {
             NSApp.activate(ignoringOtherApps: true)
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             popover.contentViewController?.view.window?.makeKey()
+            if model.showQuotas { model.requestQuota(.panel) }
             Task { await model.refresh() }
         }
     }
